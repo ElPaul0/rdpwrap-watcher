@@ -8,6 +8,7 @@ import requests
 class NtfyClient:
     PRIORITY_OK = "3"
     PRIORITY_UPDATED = "4"
+    PRIORITY_ATTENTION = "4"
     PRIORITY_ERROR = "5"
 
     def __init__(self, url: str, user: str = "", password: str = "", timeout: float = 15.0):
@@ -41,6 +42,9 @@ class NtfyClient:
 
     def updated(self, message: str, title: str = "RDPWrap Watcher") -> None:
         self.send(message, title, self.PRIORITY_UPDATED)
+
+    def attention(self, message: str, title: str = "RDPWrap Watcher") -> None:
+        self.send(message, title, self.PRIORITY_ATTENTION)
 
     def error(self, message: str, title: str = "RDPWrap Watcher") -> None:
         self.send(message, title, self.PRIORITY_ERROR)

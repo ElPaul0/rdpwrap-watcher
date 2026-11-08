@@ -1,6 +1,6 @@
 # RDPWrap Watcher
 
-Portable Python app that watches and automatically updates `rdpwrap.ini` from the [sebaxakerhtc](https://github.com/sebaxakerhtc/rdpwrap.ini) source, then reinstalls RDPWrap when the file changes.
+Portable Python app that keeps RDPWrap supported for the `termsrv.dll` version actually running on the machine. It reads the installed ini first, then Seba's latest ini, then a folder where you can drop an ini found by hand.
 
 Designed to run directly inside your RDPWrap folder on a Windows VM (next to `rdpwrap.ini` and `RDPWInst.exe`).
 
@@ -8,12 +8,14 @@ Designed to run directly inside your RDPWrap folder on a Windows VM (next to `rd
 
 ## What it does
 
-After a Windows update, RDPWrap often needs an up-to-date `rdpwrap.ini`. This watcher:
+After a Windows update, RDPWrap needs an ini section for the fixed file version of `termsrv.dll` (for example `10.0.26100.9818`, not the descriptive FileVersion string). On each run the watcher:
 
-1. Downloads the remote source file from GitHub
-2. Compares the **SHA256 hash** with the local file
-3. If different → replaces `rdpwrap.ini` and reinstalls RDPWrap
-4. Sends an **ntfy** notification based on the result
+1. Reads that numeric version from `C:\Windows\System32\termsrv.dll`
+2. Looks for `[version]` and `[version-SLInit]` in the **installed** ini (`C:\Program Files\RDP Wrapper\rdpwrap.ini`, or the ini next to the `rdpwrap.dll` registered for TermService)
+3. If both sections are there, it stops. A different hash from Seba's file is not a reason to replace a working ini
+4. Otherwise it downloads Seba's latest ini. If that file contains both sections, it installs it and restarts RDPWrap
+5. Otherwise it looks in the `manual update` folder for an `.ini` you dropped there
+6. If nothing matches, it searches open issues and pull requests on `sebaxakerhtc/rdpwrap.ini` and sends an ntfy message with the links
 
 ---
 
@@ -104,7 +106,8 @@ python -m rdpwrap_watcher <command>
 | Command | Description |
 |---|---|
 | `setup` | Create config + install scheduled tasks |
-| `run` | **Immediate** one-shot check |
+| `run` | **Immediate** one-shot check. Always sends the unsupported-version ntfy |
+| `run --scheduled` | Same check, but does not repeat that ntfy for a version already reported |
 | `run --no-notify` | Same, without ntfy notifications |
 | `config-show` | Show current configuration |
 | `config-set <key> <value>` | Update a setting |
@@ -145,6 +148,11 @@ python -m rdpwrap_watcher <command>
 | `schedule-time` | `schedule_time` | Daily check time (`HH:MM`) |
 | `startup-delay` | `startup_delay_minutes` | Minutes after boot before check |
 | `reinstall-wait` | `reinstall_wait_seconds` | Pause between uninstall and reinstall |
+| `installed-ini` | `installed_ini` | Installed ini path. Empty = auto-detect |
+| `manual-dir` | `manual_dir` | Folder for ini files dropped by hand |
+| `github-repo` | `github_repo` | Repo searched when Seba has no section |
+| `listen-port` | `listen_port` | Port that must accept a connection after an update |
+| `listen-timeout` | `listen_timeout_seconds` | How long to wait for that port |
 | `ntfy-url` | `ntfy.url` | ntfy topic URL |
 | `ntfy-user` | `ntfy.user` | ntfy username |
 | `ntfy-password` | `ntfy.password` | ntfy password |
@@ -164,6 +172,12 @@ rdpwinst: RDPWInst.exe
 schedule_time: "03:00"
 startup_delay_minutes: 5
 reinstall_wait_seconds: 5
+installed_ini: ""
+manual_dir: "manual update"
+github_repo: sebaxakerhtc/rdpwrap.ini
+listen_port: 3389
+listen_timeout_seconds: 15
+state_file: state.yaml
 ntfy:
   url: https://your-ntfy-server/your-topic
   user: your-username
@@ -184,26 +198,31 @@ You can edit this file manually or via `config-set` / `config-show`.
 On each run (manual or scheduled):
 
 ```
-Download remote ini
+Read the fixed version of termsrv.dll
         ↓
-Compare SHA256 with local rdpwrap.ini
-        ↓
-   Match? ──→ ntfy notification (medium priority) → Done
+Both sections in the installed ini? ──→ ntfy (medium) → Done
         ↓ No
-Backup current file in memory
+Download Seba's latest ini
         ↓
-Write new rdpwrap.ini
+Both sections in Seba's ini? ──→ install, restart, check port 3389
+        ↓ No
+.ini dropped in "manual update"?
+        ↓ Yes, and it contains this version
+Install it. Full ini replaces the current file.
+A partial ini (only the two sections) is merged into Seba's file.
         ↓
-RDPWInst.exe -u -k
+Port 3389 accepts a connection?
+   No ──→ restore the previous ini, reinstall, rename the drop "(échec) ..."
+   Yes ──→ rename the drop "(traité) ..." → ntfy (high)
+        ↓ Nothing to apply
+Search open GitHub issues and pull requests
         ↓
-Wait 5 seconds
-        ↓
-RDPWInst.exe -i
-        ↓
-   Failed? ──→ Restore previous ini → ntfy notification (max priority)
-        ↓ OK
-ntfy notification (high priority) → Done
+ntfy with the links (high). Scheduled runs send this once per version.
 ```
+
+The dropped file stays in `manual update` either way. The new name is what stops the next run from trying it again. A file that does not contain the current version is left unchanged.
+
+Applying an ini runs `RDPWInst.exe -u -k`, then `-i`, then writes the chosen ini over the installed file (the installer extracts its own bundled ini) and restarts TermService. If port 3389 does not open, the previous ini is put back and RDPWrap is reinstalled again.
 
 ---
 
@@ -211,9 +230,13 @@ ntfy notification (high priority) → Done
 
 | Situation | Priority | Meaning |
 |---|---|---|
-| All good, no change | **medium** (3) | Nothing to do |
-| Ini updated + reinstall OK | **high** (4) | Action completed |
-| Error (network, RDPWInst, etc.) | **max** (5) | Manual intervention needed |
+| Current version already in the installed ini | **medium** (3) | Nothing to do |
+| Seba or manual ini applied, port 3389 open | **high** (4) | Action completed |
+| Version missing from Seba, links to issues and PRs | **high** (4) | Drop an ini in `manual update` |
+| Manual ini failed and the previous one was restored | **max** (5) | That drop was bad |
+| Error (network, RDPWInst, version unreadable, etc.) | **max** (5) | Manual intervention needed |
+
+A scheduled run (`run --scheduled`, which is what the task launcher uses) sends the "version not supported" ntfy once per termsrv version. `run` by itself sends it every time. Re-run `setup` after updating the program so the scheduled tasks pick up `--scheduled`.
 
 Notifications are skipped if `ntfy.url` is not configured.
 
@@ -252,6 +275,12 @@ Get-ScheduledTask -TaskName "RDPWrapWatcher-*" | Format-Table TaskName, State
 → Check that ntfy is configured: `.\rdpwrap-watcher.bat config-show`
 → Verify your ntfy server is reachable from the VM.
 → Test manually: `.\rdpwrap-watcher.bat run`
+→ A repeated "version not supported" alert is skipped on scheduled runs. `run` without `--scheduled` sends it again.
+
+### Where to put an ini found in a GitHub issue
+→ Save it in the `manual update` folder, next to `rdpwrap.ini`, and run `.\rdpwrap-watcher.bat run`.
+→ The file must contain `[your.version]` and `[your.version-SLInit]`.
+→ After the attempt the file is still there, renamed `(traité) ...` or `(échec) ...`.
 
 ### Force a check without notifications (debug)
 ```powershell

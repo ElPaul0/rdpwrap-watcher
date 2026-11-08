@@ -46,7 +46,7 @@ def _cmd_setup(args: argparse.Namespace) -> int:
 def _cmd_run(args: argparse.Namespace) -> int:
     base = _base_dir(args.dir)
     try:
-        result = run_check(base, notify=not args.no_notify)
+        result = run_check(base, notify=not args.no_notify, scheduled=args.scheduled)
         print(result.message)
         return 0
     except Exception as exc:
@@ -72,6 +72,11 @@ def _cmd_config_set(args: argparse.Namespace) -> int:
         "schedule-time": "schedule_time",
         "startup-delay": "startup_delay_minutes",
         "reinstall-wait": "reinstall_wait_seconds",
+        "installed-ini": "installed_ini",
+        "manual-dir": "manual_dir",
+        "github-repo": "github_repo",
+        "listen-port": "listen_port",
+        "listen-timeout": "listen_timeout_seconds",
         "ntfy-url": ("ntfy", "url"),
         "ntfy-user": ("ntfy", "user"),
         "ntfy-password": ("ntfy", "password"),
@@ -87,12 +92,16 @@ def _cmd_config_set(args: argparse.Namespace) -> int:
         section, field = target
         if section not in cfg:
             cfg[section] = {}
-        if key in ("startup-delay", "reinstall-wait"):
+        if key in ("startup-delay", "reinstall-wait", "listen-port"):
             cfg[section][field] = int(value)
+        elif key == "listen-timeout":
+            cfg[section][field] = float(value)
         else:
             cfg[section][field] = value
-    elif key in ("startup-delay", "reinstall-wait"):
+    elif key in ("startup-delay", "reinstall-wait", "listen-port"):
         cfg[target] = int(value)
+    elif key == "listen-timeout":
+        cfg[target] = float(value)
     else:
         cfg[target] = value
 
@@ -121,7 +130,7 @@ def _cmd_uninstall(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rdpwrap-watcher",
-        description="Watch and update rdpwrap.ini from the Seba source.",
+        description="Keep RDPWrap supported for the current termsrv.dll version.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument(
@@ -135,6 +144,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     run_p = sub.add_parser("run", help="Run an immediate one-shot check")
     run_p.add_argument("--no-notify", action="store_true", help="Disable ntfy notifications")
+    run_p.add_argument(
+        "--scheduled",
+        action="store_true",
+        help="Scheduled run: do not repeat the unsupported-version ntfy",
+    )
 
     sub.add_parser("config-show", help="Show the current configuration")
 
