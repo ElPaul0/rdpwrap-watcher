@@ -21,7 +21,7 @@ def _write_runner(base_dir: Path) -> Path:
     content = f"""@echo off
 cd /d "{root}"
 set "PYTHONPATH={root};%PYTHONPATH%"
-"{exe}" -m rdpwrap_watcher run --scheduled --dir "{root}"
+"{exe}" -m rdpwrap_watcher --dir "{root}" run --scheduled
 """
     path = _runner_script(base_dir)
     path.write_text(content, encoding="utf-8")

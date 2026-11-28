@@ -46,7 +46,12 @@ def _cmd_setup(args: argparse.Namespace) -> int:
 def _cmd_run(args: argparse.Namespace) -> int:
     base = _base_dir(args.dir)
     try:
-        result = run_check(base, notify=not args.no_notify, scheduled=args.scheduled)
+        result = run_check(
+            base,
+            notify=not args.no_notify,
+            scheduled=args.scheduled,
+            force=args.force,
+        )
         print(result.message)
         return 0
     except Exception as exc:
@@ -148,6 +153,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--scheduled",
         action="store_true",
         help="Scheduled run: do not repeat the unsupported-version ntfy",
+    )
+    run_p.add_argument(
+        "--force",
+        action="store_true",
+        help=(
+            "Re-check and reinstall even if the installed ini already has this termsrv version. "
+            "Also retries a Seba ini that previously failed."
+        ),
     )
 
     sub.add_parser("config-show", help="Show the current configuration")

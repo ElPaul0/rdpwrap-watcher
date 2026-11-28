@@ -449,7 +449,12 @@ def _unsupported_message(intro: str, links: str, pending_notes: list[str], extra
     return "\n".join(lines)
 
 
-def run_check(base_dir: Path | None = None, notify: bool = True, scheduled: bool = False) -> WatchResult:
+def run_check(
+    base_dir: Path | None = None,
+    notify: bool = True,
+    scheduled: bool = False,
+    force: bool = False,
+) -> WatchResult:
     base = (base_dir or Path.cwd()).resolve()
     cfg = load_config(base)
     paths = resolve_paths(cfg, base)
@@ -472,7 +477,11 @@ def run_check(base_dir: Path | None = None, notify: bool = True, scheduled: bool
     try:
         version = termsrv_fixed_version()
         installed_bytes = _read_bytes(installed_ini) or b""
-        if installed_bytes and ini_supports(decode_ini(installed_bytes), version):
+        if (
+            not force
+            and installed_bytes
+            and ini_supports(decode_ini(installed_bytes), version)
+        ):
             pending = list_pending_ini(manual_dir)
             msg = f"{version} is already in the installed ini. Nothing to do."
             if pending:
@@ -482,6 +491,10 @@ def run_check(base_dir: Path | None = None, notify: bool = True, scheduled: bool
             if notify:
                 _notify(ntfy, "ok", msg)
             return WatchResult(updated=False, reinstalled=False, message=msg)
+
+        if force and "failed_seba_hash" in state:
+            state.pop("failed_seba_hash", None)
+            save_state(state_path, state)
 
         remote_bytes: bytes | None = None
         extra_note: str | None = None
@@ -494,7 +507,7 @@ def run_check(base_dir: Path | None = None, notify: bool = True, scheduled: bool
         if remote_bytes is not None and ini_supports(decode_ini(remote_bytes), version):
             seba_has_version = True
             remote_hash = sha256_bytes(remote_bytes)
-            if state.get("failed_seba_hash") == remote_hash:
+            if (not force) and state.get("failed_seba_hash") == remote_hash:
                 extra_note = (
                     "Seba's ini contains this version, but the previous install failed. "
                     "It will be skipped until the file changes."
@@ -585,7 +598,14 @@ def run_check(base_dir: Path | None = None, notify: bool = True, scheduled: bool
             links = format_links(search_github(github_repo, version))
         except Exception as exc:
             links = f"GitHub search failed: {exc}"
-        if seba_has_version:
+        already_installed = bool(installed_bytes) and ini_supports(
+            decode_ini(installed_bytes), version
+        )
+        if force and already_installed:
+            intro = (
+                f"{version} is already in the installed ini, but --force reinstall did not apply a new file."
+            )
+        elif seba_has_version:
             intro = (
                 f"{version} is not in the installed ini. "
                 "Seba's latest ini has the two sections, but it is not the file currently installed."

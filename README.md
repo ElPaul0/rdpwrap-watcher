@@ -109,6 +109,7 @@ python -m rdpwrap_watcher <command>
 | `run` | **Immediate** one-shot check. Always sends the unsupported-version ntfy |
 | `run --scheduled` | Same check, but does not repeat that ntfy for a version already reported |
 | `run --no-notify` | Same, without ntfy notifications |
+| `run --force` | Reinstall even if the installed ini already lists this termsrv version |
 | `config-show` | Show current configuration |
 | `config-set <key> <value>` | Update a setting |
 | `uninstall` | Remove scheduled tasks |
@@ -118,6 +119,9 @@ python -m rdpwrap_watcher <command>
 ```powershell
 # Manual check right now
 .\rdpwrap-watcher.bat run
+
+# Force reinstall even if the version is already present in the installed ini
+.\rdpwrap-watcher.bat run --force
 
 # Show config
 .\rdpwrap-watcher.bat config-show
