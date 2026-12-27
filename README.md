@@ -110,15 +110,28 @@ python -m rdpwrap_watcher <command>
 | `run --scheduled` | Same check, but does not repeat that ntfy for a version already reported |
 | `run --no-notify` | Same, without ntfy notifications |
 | `run --force` | Reinstall even if the installed ini already lists this termsrv version |
+| `notify [message]` | Send an ntfy notification. Without a message, sends a test |
 | `config-show` | Show current configuration |
 | `config-set <key> <value>` | Update a setting |
 | `uninstall` | Remove scheduled tasks |
+| `-h` | Show the command reminder |
+
+`run-watcher.bat` is the script used by Task Scheduler. With no arguments it runs the scheduled check. It also accepts:
+
+```powershell
+.\run-watcher.bat -h
+.\run-watcher.bat notify
+.\run-watcher.bat notify "RDP is back"
+```
 
 ### Examples
 
 ```powershell
 # Manual check right now
 .\rdpwrap-watcher.bat run
+
+# Send a test ntfy notification
+.\run-watcher.bat notify
 
 # Force reinstall even if the version is already present in the installed ini
 .\rdpwrap-watcher.bat run --force
@@ -278,7 +291,7 @@ Get-ScheduledTask -TaskName "RDPWrapWatcher-*" | Format-Table TaskName, State
 ### No ntfy notification
 → Check that ntfy is configured: `.\rdpwrap-watcher.bat config-show`
 → Verify your ntfy server is reachable from the VM.
-→ Test manually: `.\rdpwrap-watcher.bat run`
+→ Test manually: `.\run-watcher.bat notify`
 → A repeated "version not supported" alert is skipped on scheduled runs. `run` without `--scheduled` sends it again.
 
 ### Where to put an ini found in a GitHub issue
@@ -326,6 +339,10 @@ pip install -r requirements.txt
 
 # Manual check
 .\rdpwrap-watcher.bat run
+
+# Test ntfy, or show the command reminder
+.\run-watcher.bat notify
+.\run-watcher.bat -h
 
 # View / update config
 .\rdpwrap-watcher.bat config-show

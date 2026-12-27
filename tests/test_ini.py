@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from rdpwrap_watcher.scheduler import _write_runner
 from rdpwrap_watcher.watcher import (
     MARK_FAIL,
     MARK_OK,
@@ -94,6 +95,14 @@ class ManualFileTests(unittest.TestCase):
             renamed = mark_manual_file(pending, MARK_OK)
             self.assertEqual(renamed.name, f"{MARK_OK}found.ini")
             self.assertEqual(list_pending_ini(folder), [])
+
+    def test_runner_keeps_scheduled_default_and_adds_help_and_notify(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            script = _write_runner(Path(tmp)).read_text(encoding="utf-8")
+        self.assertIn("run --scheduled", script)
+        self.assertIn('if /I "%~1"=="-h" goto :help', script)
+        self.assertIn('if /I "%~1"=="notify" goto :notify', script)
+        self.assertIn("run-watcher.bat notify [message]", script)
 
     def test_scheduled_notification_is_sent_once_per_version(self) -> None:
         self.assertTrue(should_notify_unsupported(False, VERSION, VERSION))

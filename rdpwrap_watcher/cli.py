@@ -10,6 +10,7 @@ import yaml
 
 from . import __version__
 from .config import init_config, load_config, save_config
+from .ntfy import NtfyClient
 from .scheduler import install_tasks, remove_tasks
 from .watcher import run_check
 
@@ -123,6 +124,25 @@ def _cmd_config_set(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_notify(args: argparse.Namespace) -> int:
+    base = _base_dir(args.dir)
+    cfg = load_config(base)
+    ntfy_cfg = cfg["ntfy"]
+    client = NtfyClient(ntfy_cfg["url"], ntfy_cfg["user"], ntfy_cfg["password"])
+    if not client.configured:
+        print("ntfy URL is not configured. Use config-set ntfy-url.", file=sys.stderr)
+        return 1
+
+    message = " ".join(args.message).strip() or "Test notification from RDPWrap Watcher."
+    try:
+        client.ok(message)
+    except Exception as exc:
+        print(f"Failed: {exc}", file=sys.stderr)
+        return 1
+    print("ntfy notification sent.")
+    return 0
+
+
 def _cmd_uninstall(args: argparse.Namespace) -> int:
     base = _base_dir(args.dir)
     names = remove_tasks(base)
@@ -163,6 +183,13 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
+    notify_p = sub.add_parser("notify", help="Send an ntfy notification")
+    notify_p.add_argument(
+        "message",
+        nargs="*",
+        help="Notification text. Without text, sends a test message",
+    )
+
     sub.add_parser("config-show", help="Show the current configuration")
 
     set_p = sub.add_parser("config-set", help="Update a configuration value")
@@ -186,6 +213,7 @@ def main(argv: list[str] | None = None) -> int:
     handlers = {
         "setup": _cmd_setup,
         "run": _cmd_run,
+        "notify": _cmd_notify,
         "config-show": _cmd_config_show,
         "config-set": _cmd_config_set,
         "uninstall": _cmd_uninstall,

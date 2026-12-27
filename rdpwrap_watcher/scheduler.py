@@ -19,9 +19,43 @@ def _write_runner(base_dir: Path) -> Path:
     exe = Path(sys.executable).resolve()
     root = base_dir.resolve()
     content = f"""@echo off
+setlocal
 cd /d "{root}"
 set "PYTHONPATH={root};%PYTHONPATH%"
+
+if /I "%~1"=="-h" goto :help
+if /I "%~1"=="--help" goto :help
+if /I "%~1"=="/?" goto :help
+if /I "%~1"=="help" goto :help
+if /I "%~1"=="notify" goto :notify
+if not "%~1"=="" goto :help
+
 "{exe}" -m rdpwrap_watcher --dir "{root}" run --scheduled
+exit /b %ERRORLEVEL%
+
+:notify
+"{exe}" -m rdpwrap_watcher --dir "{root}" %*
+exit /b %ERRORLEVEL%
+
+:help
+echo run-watcher.bat
+echo   Scheduled check. This is what Task Scheduler runs.
+echo.
+echo run-watcher.bat notify [message]
+echo   Send an ntfy notification. Without a message, sends a test.
+echo.
+echo run-watcher.bat -h
+echo   Show this reminder.
+echo.
+echo Other commands, from this folder:
+echo   rdpwrap-watcher.bat setup
+echo   rdpwrap-watcher.bat run [--scheduled] [--no-notify] [--force]
+echo   rdpwrap-watcher.bat notify [message]
+echo   rdpwrap-watcher.bat config-show
+echo   rdpwrap-watcher.bat config-set ^<key^> ^<value^> [--reinstall-tasks]
+echo   rdpwrap-watcher.bat uninstall
+echo   rdpwrap-watcher.bat -h
+exit /b 0
 """
     path = _runner_script(base_dir)
     path.write_text(content, encoding="utf-8")
