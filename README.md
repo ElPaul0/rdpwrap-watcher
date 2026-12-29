@@ -1,6 +1,6 @@
 # RDPWrap Watcher
 
-Portable Python app that keeps RDPWrap supported for the `termsrv.dll` version actually running on the machine. It reads the installed ini first, then Seba's latest ini, then a folder where you can drop an ini found by hand.
+Portable Python app that keeps RDPWrap supported for the `termsrv.dll` version actually running on the machine. It reads the installed ini first, then Seba's latest ini, then a folder where you can drop an ini found by hand, then open pull requests that mention the version.
 
 Designed to run directly inside your RDPWrap folder on a Windows VM (next to `rdpwrap.ini` and `RDPWInst.exe`).
 
@@ -15,7 +15,8 @@ After a Windows update, RDPWrap needs an ini section for the fixed file version 
 3. If both sections are there, it stops. A different hash from Seba's file is not a reason to replace a working ini
 4. Otherwise it downloads Seba's latest ini. If that file contains both sections, it installs it and restarts RDPWrap
 5. Otherwise it looks in the `manual update` folder for an `.ini` you dropped there
-6. If nothing matches, it searches open issues and pull requests on `sebaxakerhtc/rdpwrap.ini` and sends an ntfy message with the links
+6. Otherwise it downloads `rdpwrap.ini` from each open pull request that mentions this version, installs it with the same apply/rollback check, and keeps failed PRs for trace
+7. If nothing matches, it searches open issues and pull requests on `sebaxakerhtc/rdpwrap.ini` and sends an ntfy message with the links and the PR test results
 
 ---
 
@@ -167,6 +168,7 @@ python -m rdpwrap_watcher <command>
 | `reinstall-wait` | `reinstall_wait_seconds` | Pause between uninstall and reinstall |
 | `installed-ini` | `installed_ini` | Installed ini path. Empty = auto-detect |
 | `manual-dir` | `manual_dir` | Folder for ini files dropped by hand |
+| `pr-dir` | `pr_dir` | Folder where tested PR ini files are kept |
 | `github-repo` | `github_repo` | Repo searched when Seba has no section |
 | `listen-port` | `listen_port` | Port that must accept a connection after an update |
 | `listen-timeout` | `listen_timeout_seconds` | How long to wait for that port |
@@ -191,6 +193,7 @@ startup_delay_minutes: 5
 reinstall_wait_seconds: 5
 installed_ini: ""
 manual_dir: "manual update"
+pr_dir: "pr update"
 github_repo: sebaxakerhtc/rdpwrap.ini
 listen_port: 3389
 listen_timeout_seconds: 15
@@ -232,9 +235,16 @@ Port 3389 accepts a connection?
    No ──→ restore the previous ini, reinstall, rename the drop "(échec) ..."
    Yes ──→ rename the drop "(traité) ..." → ntfy (high)
         ↓ Nothing to apply
+Download rdpwrap.ini from open pull requests that mention this version
+        ↓
+Same install / port 3389 / rollback check as a manual drop
+        ↓
+Failed PR kept as "(échec) PR-123.ini" and skipped until the PR head changes
+        ↓ First PR that listens stays installed → ntfy (high)
+        ↓ None worked
 Search open GitHub issues and pull requests
         ↓
-ntfy with the links (high). Scheduled runs send this once per version.
+ntfy with the links and the PR test results (high). Scheduled runs send this once per version.
 ```
 
 The dropped file stays in `manual update` either way. The new name is what stops the next run from trying it again. A file that does not contain the current version is left unchanged.
@@ -248,9 +258,9 @@ Applying an ini runs `RDPWInst.exe -u -k`, then `-i`, then writes the chosen ini
 | Situation | Priority | Meaning |
 |---|---|---|
 | Current version already in the installed ini | **medium** (3) | Nothing to do |
-| Seba or manual ini applied, port 3389 open | **high** (4) | Action completed |
-| Version missing from Seba, links to issues and PRs | **high** (4) | Drop an ini in `manual update` |
-| Manual ini failed and the previous one was restored | **max** (5) | That drop was bad |
+| Seba, manual, or PR ini applied, port 3389 open | **high** (4) | Action completed |
+| Version missing from Seba, links to issues and PRs | **high** (4) | Automatic PR tests failed or none matched; drop an ini in `manual update` |
+| Manual or PR ini failed and the previous one was restored | **max** (5) | That drop or PR was bad |
 | Error (network, RDPWInst, version unreadable, etc.) | **max** (5) | Manual intervention needed |
 
 A scheduled run (`run --scheduled`, which is what the task launcher uses) sends the "version not supported" ntfy once per termsrv version. `run` by itself sends it every time. Re-run `setup` after updating the program so the scheduled tasks pick up `--scheduled`.
@@ -295,9 +305,11 @@ Get-ScheduledTask -TaskName "RDPWrapWatcher-*" | Format-Table TaskName, State
 → A repeated "version not supported" alert is skipped on scheduled runs. `run` without `--scheduled` sends it again.
 
 ### Where to put an ini found in a GitHub issue
+→ The watcher now tries open pull requests by itself. A manual file is still useful when the ini is only posted in an issue.
 → Save it in the `manual update` folder, next to `rdpwrap.ini`, and run `.\rdpwrap-watcher.bat run`.
 → The file must contain `[your.version]` and `[your.version-SLInit]`.
 → After the attempt the file is still there, renamed `(traité) ...` or `(échec) ...`.
+→ Tested pull requests are kept the same way in the `pr update` folder, for example `(échec) PR-729.ini`.
 
 ### Force a check without notifications (debug)
 ```powershell

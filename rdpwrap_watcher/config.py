@@ -17,6 +17,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "reinstall_wait_seconds": 5,
     "installed_ini": "",
     "manual_dir": "manual update",
+    "pr_dir": "pr update",
     "github_repo": "sebaxakerhtc/rdpwrap.ini",
     "listen_port": 3389,
     "listen_timeout_seconds": 15,

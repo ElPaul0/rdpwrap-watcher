@@ -80,6 +80,7 @@ def _cmd_config_set(args: argparse.Namespace) -> int:
         "reinstall-wait": "reinstall_wait_seconds",
         "installed-ini": "installed_ini",
         "manual-dir": "manual_dir",
+        "pr-dir": "pr_dir",
         "github-repo": "github_repo",
         "listen-port": "listen_port",
         "listen-timeout": "listen_timeout_seconds",
@@ -179,7 +180,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "Re-check and reinstall even if the installed ini already has this termsrv version. "
-            "Also retries a Seba ini that previously failed."
+            "Also retries a Seba or PR ini that previously failed."
         ),
     )
 

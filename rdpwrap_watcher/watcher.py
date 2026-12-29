@@ -1,4 +1,4 @@
-"""Core watcher logic: version check, Seba ini, manual drop folder."""
+"""Core watcher logic: version check, Seba ini, manual drop folder, PR inis."""
 
 from __future__ import annotations
 
@@ -266,20 +266,29 @@ def save_state(path: Path, data: dict) -> None:
     )
 
 
-def search_github(repo: str, version: str, timeout: float = 30.0) -> list[dict]:
+GITHUB_HEADERS = {
+    "Accept": "application/vnd.github+json",
+    "User-Agent": "rdpwrap-watcher",
+    "X-GitHub-Api-Version": "2022-11-28",
+}
+
+
+def github_get(url: str, timeout: float = 30.0, params: dict | None = None) -> requests.Response:
+    response = requests.get(url, params=params, headers=GITHUB_HEADERS, timeout=timeout)
+    response.raise_for_status()
+    return response
+
+
+def search_github(repo: str, version: str, timeout: float = 30.0, query_extra: str = "") -> list[dict]:
     """Open issues and pull requests that mention this termsrv version."""
     query = f"repo:{repo} {version}"
-    response = requests.get(
+    if query_extra:
+        query = f"{query} {query_extra}"
+    response = github_get(
         "https://api.github.com/search/issues",
-        params={"q": query, "per_page": 5},
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": "rdpwrap-watcher",
-            "X-GitHub-Api-Version": "2022-11-28",
-        },
         timeout=timeout,
+        params={"q": query, "per_page": 20},
     )
-    response.raise_for_status()
     items = response.json().get("items") or []
     results = []
     for item in items:
@@ -292,6 +301,44 @@ def search_github(repo: str, version: str, timeout: float = 30.0) -> list[dict]:
             }
         )
     return results
+
+
+def search_open_prs(repo: str, version: str, timeout: float = 30.0) -> list[dict]:
+    return [item for item in search_github(repo, version, timeout, "is:pr is:open") if item["kind"] == "PR"]
+
+
+def fetch_pr_ini(repo: str, number: int, timeout: float = 30.0) -> tuple[bytes, str]:
+    """Download rdpwrap.ini from an open pull request head commit."""
+    pull = github_get(f"https://api.github.com/repos/{repo}/pulls/{number}", timeout=timeout).json()
+    sha = str((pull.get("head") or {}).get("sha") or "").strip()
+    if not sha:
+        raise RuntimeError(f"PR #{number} has no head commit")
+    head_repo = str(((pull.get("head") or {}).get("repo") or {}).get("full_name") or repo)
+    errors: list[str] = []
+    for candidate_repo in (head_repo, repo):
+        url = f"https://raw.githubusercontent.com/{candidate_repo}/{sha}/rdpwrap.ini"
+        try:
+            return download_source(url, timeout=timeout), sha
+        except Exception as exc:
+            errors.append(f"{url}: {exc}")
+    raise RuntimeError("; ".join(errors) or f"PR #{number} ini download failed")
+
+
+def failed_pr_sha(state: dict, number: int) -> str | None:
+    record = (state.get("failed_pr_inis") or {}).get(str(number))
+    if isinstance(record, dict):
+        sha = str(record.get("sha") or "").strip()
+        return sha or None
+    return None
+
+
+def remember_failed_pr(state: dict, number: int, sha: str, reason: str) -> None:
+    failed = state.setdefault("failed_pr_inis", {})
+    failed[str(number)] = {"sha": sha, "reason": reason}
+
+
+def pr_trace_name(number: int) -> str:
+    return f"PR-{number}.ini"
 
 
 def format_links(items: list[dict]) -> str:
@@ -426,7 +473,7 @@ def _notify(ntfy: NtfyClient, method: str, message: str, title: str | None = Non
 
 def _clear_unsupported_notice(state_path: Path, state: dict) -> None:
     changed = False
-    for key in ("notified_unsupported_version", "failed_seba_hash"):
+    for key in ("notified_unsupported_version", "failed_seba_hash", "failed_pr_inis"):
         if key in state:
             state.pop(key, None)
             changed = True
@@ -434,7 +481,13 @@ def _clear_unsupported_notice(state_path: Path, state: dict) -> None:
         save_state(state_path, state)
 
 
-def _unsupported_message(intro: str, links: str, pending_notes: list[str], extra: str | None) -> str:
+def _unsupported_message(
+    intro: str,
+    links: str,
+    pending_notes: list[str],
+    extra: str | None,
+    pr_notes: list[str] | None = None,
+) -> str:
     lines = [
         intro,
         'Drop a matching rdpwrap.ini into the "manual update" folder.',
@@ -442,11 +495,20 @@ def _unsupported_message(intro: str, links: str, pending_notes: list[str], extra
         "",
         links,
     ]
+    if pr_notes:
+        lines.extend(["", "Pull requests tested:", *pr_notes])
     if extra:
         lines.extend(["", extra])
     if pending_notes:
         lines.extend(["", *pending_notes])
     return "\n".join(lines)
+
+
+def _write_pr_trace(folder: Path, number: int, content: bytes, prefix: str) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / pr_trace_name(number)
+    path.write_bytes(content)
+    return mark_manual_file(path, prefix)
 
 
 def run_check(
@@ -466,6 +528,8 @@ def run_check(
     installed_ini = resolve_installed_ini(cfg)
     manual_dir = base / str(cfg.get("manual_dir") or "manual update")
     manual_dir.mkdir(parents=True, exist_ok=True)
+    pr_dir = base / str(cfg.get("pr_dir") or "pr update")
+    pr_dir.mkdir(parents=True, exist_ok=True)
     state_path = base / str(cfg.get("state_file") or "state.yaml")
     state = load_state(state_path)
     listen_port = int(cfg.get("listen_port") or 3389)
@@ -492,9 +556,14 @@ def run_check(
                 _notify(ntfy, "ok", msg)
             return WatchResult(updated=False, reinstalled=False, message=msg)
 
-        if force and "failed_seba_hash" in state:
-            state.pop("failed_seba_hash", None)
-            save_state(state_path, state)
+        if force:
+            changed = False
+            for key in ("failed_seba_hash", "failed_pr_inis"):
+                if key in state:
+                    state.pop(key, None)
+                    changed = True
+            if changed:
+                save_state(state_path, state)
 
         remote_bytes: bytes | None = None
         extra_note: str | None = None
@@ -593,6 +662,87 @@ def run_check(
                 _notify(ntfy, "updated", msg, title="RDPWrap: manual ini applied")
             return WatchResult(updated=True, reinstalled=True, message=msg)
 
+        pr_notes: list[str] = []
+        open_prs: list[dict] = []
+        try:
+            open_prs = search_open_prs(github_repo, version)
+        except Exception as exc:
+            pr_notes.append(f"Could not list pull requests: {exc}")
+
+        for pr in open_prs:
+            number = int(pr["number"])
+            title = pr.get("title") or ""
+            try:
+                pr_bytes, sha = fetch_pr_ini(github_repo, number)
+            except Exception as exc:
+                pr_notes.append(f"- PR #{number}: download failed ({exc})")
+                continue
+
+            previous_sha = failed_pr_sha(state, number)
+            if previous_sha == sha:
+                pr_notes.append(f"- PR #{number}: skipped, this revision already failed ({title})")
+                continue
+
+            if not ini_supports(decode_ini(pr_bytes), version):
+                remember_failed_pr(state, number, sha, "missing version sections")
+                save_state(state_path, state)
+                traced = _write_pr_trace(pr_dir, number, pr_bytes, MARK_FAIL)
+                pr_notes.append(
+                    f"- PR #{number}: no [{version}] / [{version}-SLInit] in rdpwrap.ini ({traced.name})"
+                )
+                continue
+
+            payload = candidate_bytes(base_for_merge, pr_bytes, version)
+            if payload is None:
+                remember_failed_pr(state, number, sha, "candidate ini rejected")
+                save_state(state_path, state)
+                traced = _write_pr_trace(pr_dir, number, pr_bytes, MARK_FAIL)
+                pr_notes.append(f"- PR #{number}: ini could not be applied ({traced.name})")
+                continue
+
+            try:
+                apply_ini(
+                    payload,
+                    installed_ini=installed_ini,
+                    local_ini=local_ini,
+                    rdpwinst=rdpwinst,
+                    wait_seconds=wait_seconds,
+                    listen_port=listen_port,
+                    listen_timeout=listen_timeout,
+                )
+            except Exception as exc:
+                remember_failed_pr(state, number, sha, str(exc))
+                save_state(state_path, state)
+                traced = _write_pr_trace(pr_dir, number, payload, MARK_FAIL)
+                pr_notes.append(f"- PR #{number}: failed, previous ini restored ({traced.name})")
+                if notify:
+                    _notify(
+                        ntfy,
+                        "error",
+                        (
+                            f"PR #{number} ini failed for {version}.\n"
+                            f"Previous ini restored.\n"
+                            f"File kept as: {traced.name}\n"
+                            f"Error: {exc}\n"
+                            f"{pr.get('url') or ''}"
+                        ),
+                        title="RDPWrap: PR ini failed",
+                    )
+                continue
+
+            traced = _write_pr_trace(pr_dir, number, payload, MARK_OK)
+            msg = (
+                f"PR #{number} ini applied for {version}.\n"
+                f"{title}\n"
+                f"TermService is listening on port {listen_port}.\n"
+                f"File kept as: {traced.name}\n"
+                f"{pr.get('url') or ''}"
+            )
+            _clear_unsupported_notice(state_path, state)
+            if notify:
+                _notify(ntfy, "updated", msg, title="RDPWrap: PR ini applied")
+            return WatchResult(updated=True, reinstalled=True, message=msg)
+
         links = "GitHub search failed."
         try:
             links = format_links(search_github(github_repo, version))
@@ -616,7 +766,7 @@ def run_check(
             intro = (
                 f"{version} is not in the installed ini, and Seba's latest ini does not have it either."
             )
-        msg = _unsupported_message(intro, links, pending_notes, extra_note)
+        msg = _unsupported_message(intro, links, pending_notes, extra_note, pr_notes)
         already = state.get("notified_unsupported_version")
         already_text = str(already) if already else None
         if notify and should_notify_unsupported(scheduled, already_text, version):

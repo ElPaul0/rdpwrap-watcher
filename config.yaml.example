@@ -7,6 +7,7 @@ reinstall_wait_seconds: 5
 # Empty: the ini next to the TermService rdpwrap.dll, or %ProgramFiles%\RDP Wrapper\rdpwrap.ini
 installed_ini: ""
 manual_dir: "manual update"
+pr_dir: "pr update"
 github_repo: sebaxakerhtc/rdpwrap.ini
 listen_port: 3389
 listen_timeout_seconds: 15

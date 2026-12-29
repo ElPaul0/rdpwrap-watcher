@@ -12,13 +12,17 @@ from rdpwrap_watcher.watcher import (
     MARK_OK,
     candidate_bytes,
     decode_ini,
+    failed_pr_sha,
     has_section,
     ini_supports,
     is_marked,
     list_pending_ini,
     mark_manual_file,
     merge_sections,
+    pr_trace_name,
+    remember_failed_pr,
     should_notify_unsupported,
+    _unsupported_message,
 )
 
 VERSION = "10.0.26100.9818"
@@ -109,6 +113,28 @@ class ManualFileTests(unittest.TestCase):
         self.assertTrue(should_notify_unsupported(True, None, VERSION))
         self.assertFalse(should_notify_unsupported(True, VERSION, VERSION))
         self.assertTrue(should_notify_unsupported(True, "10.0.26100.1", VERSION))
+
+
+class PullRequestTraceTests(unittest.TestCase):
+    def test_failed_pr_is_remembered_by_head_sha(self) -> None:
+        state: dict = {}
+        remember_failed_pr(state, 729, "abc123", "port closed")
+        self.assertEqual(failed_pr_sha(state, 729), "abc123")
+        self.assertIsNone(failed_pr_sha(state, 716))
+
+    def test_pr_trace_uses_stable_file_name(self) -> None:
+        self.assertEqual(pr_trace_name(729), "PR-729.ini")
+
+    def test_unsupported_message_lists_tested_prs(self) -> None:
+        message = _unsupported_message(
+            "version missing",
+            "- PR #729: Add version",
+            [],
+            None,
+            ["- PR #729: failed, previous ini restored ((échec) PR-729.ini)"],
+        )
+        self.assertIn("Pull requests tested:", message)
+        self.assertIn("PR #729: failed", message)
 
 
 if __name__ == "__main__":
